@@ -4,6 +4,13 @@
 
 An experimental computer vision prototype exploring YOLO-World vessel classification on recorded footage and the VESSA dataset.
 
+## Project Data and Resources
+
+Additional project data and resources are available in the
+following Google Drive folder:
+
+[Download Project Data and Resources](https://drive.google.com/drive/folders/1sK2YnAjVq7xINMOlvwKGA0iAkXJ1rjSU?usp=sharing)
+
 ## Application Features
 
 - **Live Camera:** browser tab sharing and video preview only.
