@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vessel detection</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 32px 20px;
+      background: #f5f8fa;
+      color: #172e3b;
+      font-family: "Source Sans 3", sans-serif;
+    }
+    h1 { margin: 0 0 20px; }
+    h2 { margin: 0 0 8px; }
+    nav, .actions, form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    button, input { font: inherit; }
+    button {
+      padding: 9px 15px;
+      border: 1px solid #aebdc4;
+      border-radius: 6px;
+      background: white;
+      color: #183546;
+      cursor: pointer;
+    }
+    button[aria-pressed="true"], .primary {
+      color: white;
+      background: #155a70;
+      border-color: #155a70;
+    }
+    button:disabled { opacity: .55; cursor: default; }
+    section {
+      background: white;
+      border: 1px solid #d5dfe4;
+      border-radius: 10px;
+      padding: 20px;
+    }
+    input {
+      flex: 1 1 260px;
+      padding: 9px;
+      border-radius: 5px;
+      border: 1px solid #aebdc4;
+    }
+    .stage { position: relative; background: #10232e; }
+    video { display: block; width: 100%; }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .model, .status { color: #496473; }
+    .alert {
+      padding: 12px;
+      border-left: 5px solid #bd6700;
+      background: #fff1d3;
+      color: #623500;
+      font-weight: bold;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Vessel detection</h1>
+
+  <nav aria-label="Video sources">
+    <button data-page="live" aria-pressed="true">Live camera</button>
+    <button data-page="tanker" aria-pressed="false">Tanker demo</button>
+    <button data-page="multiple" aria-pressed="false">Multiple vessels demo</button>
+  </nav>
+
+  <section id="live">
+    <h2>Live camera</h2>
+    <p>Open the camera page, start its video, then return here and share that tab.</p>
+
+    <form id="camera-form">
+      <label for="camera-url">Camera URL</label>
+      <input id="camera-url" type="url" placeholder="https://…" required>
+      <button type="submit">Open camera</button>
+    </form>
+
+    <div class="actions">
+      <button id="share" class="primary">Share video tab</button>
+      <button id="stop" disabled>Stop sharing</button>
+    </div>
+
+    <p id="live-status" class="status" role="status">Ready to share a tab.</p>
+    <video id="live-video" autoplay muted playsinline hidden></video>
+  </section>
+
+  <section id="tanker" hidden></section>
+  <section id="multiple" hidden></section>
+
+  <template id="demo-template">
+    <h2></h2>
+    <p class="model"></p>
+    <div class="actions">
+      <button class="primary start" disabled>Play demo</button>
+    </div>
+    <p class="status" role="status">Loading predictions…</p>
+    <p class="alert" role="status" hidden>Possible tanker detected</p>
+    <div class="stage">
+      <video controls playsinline preload="metadata"></video>
+      <canvas aria-hidden="true"></canvas>
+    </div>
+  </template>
+
+  <script>
+    const liveVideo = document.querySelector("#live-video");
+    const liveStatus = document.querySelector("#live-status");
+    const shareButton = document.querySelector("#share");
+    const stopButton = document.querySelector("#stop");
+    let sharedStream = null;
+    let audioContext = null;
+
+    document.querySelector("#camera-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const input = document.querySelector("#camera-url");
+      const url = new URL(input.value);
+      if (!["https:", "http:"].includes(url.protocol)) {
+        liveStatus.textContent = "Enter an HTTP or HTTPS camera URL.";
+        return;
+      }
+      window.open(url.href, "_blank", "noopener,noreferrer");
+    });
+
+    function stopSharing() {
+      if (sharedStream) {
+        sharedStream.getTracks().forEach(track => track.stop());
+      }
+      sharedStream = null;
+      liveVideo.srcObject = null;
+      liveVideo.hidden = true;
+      shareButton.disabled = false;
+      stopButton.disabled = true;
+      liveStatus.textContent = "Sharing stopped.";
+    }
+
+    shareButton.addEventListener("click", async () => {
+      shareButton.disabled = true;
+      try {
+        sharedStream = await navigator.mediaDevices.getDisplayMedia({
+          video: { displaySurface: "browser" },
+          audio: false
+        });
+        sharedStream.getVideoTracks()[0].addEventListener("ended", stopSharing);
+        liveVideo.srcObject = sharedStream;
+        liveVideo.hidden = false;
+        stopButton.disabled = false;
+        liveStatus.textContent = "Sharing active · Live preview only";
+      } catch (error) {
+        stopSharing();
+        liveStatus.textContent = error.name === "NotAllowedError"
+          ? "Sharing was cancelled or permission was denied."
+          : "Could not share the tab. Open this app on localhost in Chrome.";
+      }
+    });
+    stopButton.addEventListener("click", stopSharing);
+
+   function playAlert() {
+  if (!audioContext || audioContext.state !== "running") return;
+
+  const start = audioContext.currentTime;
+  const tones = [
+    { frequency: 740, offset: 0, duration: 0.18 },
+    { frequency: 990, offset: 0.25, duration: 0.25 }
+  ];
+
+  for (const { frequency, offset, duration } of tones) {
+    const oscillator = audioContext.createOscillator();
+    const volume = audioContext.createGain();
+    const onset = start + offset;
+    const end = onset + duration;
+
+    oscillator.type = "sine";
+    oscillator.frequency.value = frequency;
+    volume.gain.setValueAtTime(0, onset);
+    volume.gain.linearRampToValueAtTime(0.28, onset + 0.015);
+    volume.gain.setValueAtTime(0.28, end - 0.05);
+    volume.gain.linearRampToValueAtTime(0, end);
+
+    oscillator.connect(volume);
+    volume.connect(audioContext.destination);
+    oscillator.start(onset);
+    oscillator.stop(end);
+    oscillator.onended = () => {
+      oscillator.disconnect();
+      volume.disconnect();
+    };
+  }
+}
+
+    async function setupDemo(id, title, filename, enableAlert) {
+      const section = document.getElementById(id);
+      section.append(document.querySelector("#demo-template").content.cloneNode(true));
+
+      const video = section.querySelector("video");
+      const canvas = section.querySelector("canvas");
+      const ctx = canvas.getContext("2d");
+      const status = section.querySelector(".status");
+      const alert = section.querySelector(".alert");
+      const start = section.querySelector(".start");
+      section.querySelector("h2").textContent = title;
+      start.textContent = enableAlert ? "Play demo with sound" : "Play demo";
+
+      let data;
+      try {
+        const response = await fetch(`demo_data/${filename}.json`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        data = await response.json();
+        if (!data.frames?.length || !(data.fps > 0)) {
+          throw new Error("Invalid prediction data");
+        }
+      } catch (error) {
+        status.textContent = `Could not load predictions: ${error.message}`;
+        return;
+      }
+
+      section.querySelector(".model").textContent = `Model: ${data.model}`;
+      let alerted = false;
+      let lastIndex = -1;
+
+      function draw(time) {
+        if (!video.videoWidth) return;
+        const index = Math.min(data.frames.length - 1, Math.floor(time * data.fps));
+        if (index === lastIndex) return;
+        lastIndex = index;
+
+        const width = canvas.width;
+        const height = canvas.height;
+        const boxes = data.frames[index];
+        ctx.clearRect(0, 0, width, height);
+        ctx.lineWidth = Math.max(3, width / 450);
+        const fontSize = Math.max(18, Math.round(width / 65));
+        ctx.font = `bold ${fontSize}px sans-serif`;
+
+        for (const box of boxes) {
+          const [x1, y1, x2, y2] = box.xyxy_normalized;
+          const x = x1 * width;
+          const y = y1 * height;
+          const color = box.label === "tanker ship" ? "#ffbf48" : "#62e3f2";
+          const label = `${box.label} ${box.score.toFixed(2)}`;
+          const labelWidth = ctx.measureText(label).width + 12;
+          const labelX = Math.max(0, Math.min(x, width - labelWidth));
+          const labelY = Math.max(0, y - fontSize - 8);
+
+          ctx.strokeStyle = color;
+          ctx.strokeRect(x, y, (x2 - x1) * width, (y2 - y1) * height);
+          ctx.fillStyle = color;
+          ctx.fillRect(labelX, labelY, labelWidth, fontSize + 8);
+          ctx.fillStyle = "#10232e";
+          ctx.fillText(label, labelX + 6, labelY + fontSize);
+        }
+
+        const hasTanker = boxes.some(box => box.label === "tanker ship");
+        if (enableAlert && hasTanker && !section.hidden) {
+          alert.hidden = false;
+          if (!alerted && !video.paused && !video.seeking) {
+            playAlert();
+            alerted = true;
+          }
+        }
+      }
+
+      video.addEventListener("loadedmetadata", () => {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        draw(0);
+        start.disabled = false;
+        status.textContent = enableAlert
+          ? "Ready. Use Play demo with sound to enable the alert."
+          : "Ready. Boxes show the model’s predictions.";
+      });
+
+      video.addEventListener("error", () => {
+        start.disabled = true;
+        status.textContent = `Could not open ${data.video}.`;
+      });
+
+      function resetAlert() {
+        alerted = false;
+        alert.hidden = true;
+        lastIndex = -1;
+      }
+
+      video.addEventListener("seeked", () => {
+        if (video.currentTime < 1 / data.fps) resetAlert();
+        lastIndex = -1;
+        draw(video.currentTime);
+      });
+
+      video.addEventListener("play", () => {
+        if (video.currentTime < 1 / data.fps) resetAlert();
+        lastIndex = -1;
+      });
+
+      if ("requestVideoFrameCallback" in video) {
+        function onFrame(_, metadata) {
+          draw(metadata.mediaTime);
+          video.requestVideoFrameCallback(onFrame);
+        }
+        video.requestVideoFrameCallback(onFrame);
+      } else {
+        video.addEventListener("timeupdate", () => draw(video.currentTime));
+      }
+
+      start.addEventListener("click", async () => {
+        try {
+          if (enableAlert) {
+            audioContext ??= new AudioContext();
+            await audioContext.resume();
+          }
+          video.pause();
+          resetAlert();
+          video.currentTime = 0;
+          await video.play();
+          status.textContent = enableAlert
+            ? "Sound enabled. One notification per playback."
+            : "Playing recorded demo.";
+        } catch (error) {
+          status.textContent = `Could not start playback: ${error.message}`;
+        }
+      });
+
+      video.src = `test_data/${data.video}`;
+    }
+
+    document.querySelectorAll("nav button").forEach(button => {
+      button.addEventListener("click", () => {
+        document.querySelectorAll("nav button").forEach(item => {
+          item.setAttribute("aria-pressed", String(item === button));
+        });
+        document.querySelectorAll("section").forEach(section => {
+          section.hidden = section.id !== button.dataset.page;
+          if (section.hidden && section.id !== "live") {
+            section.querySelector("video")?.pause();
+          }
+        });
+      });
+    });
+
+    setupDemo("tanker", "Tanker demo", "tanker_test", true);
+    setupDemo("multiple", "Multiple vessels demo", "dfds_ferry_and_tug", false);
+  </script>
+</body>
+</html>
